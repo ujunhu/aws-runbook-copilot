@@ -1,0 +1,99 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+
+Description: AI Recruiter Assistant — Lambda + API Gateway (compute only; stateful infra lives in Terraform)
+
+Parameters:
+  S3BucketName:
+    Type: String
+    Description: "Vector index bucket — from Terraform output: lancedb_bucket_name"
+  LambdaExecutionRoleArn:
+    Type: String
+    Description: "Lambda execution role ARN — from Terraform output: lambda_execution_role_arn"
+  ApiKey:
+    Type: String
+    NoEcho: true
+    Description: "Secret for X-Api-Key header auth (generate with: openssl rand -hex 32)"
+  AwsRegion:
+    Type: String
+    Default: us-east-1
+
+Globals:
+  Function:
+    Runtime: python3.12
+    MemorySize: 512
+    EphemeralStorage:
+      Size: 1024         # /tmp in MB — numpy .npz index downloads here on cold start
+    Timeout: 30
+    Environment:
+      Variables:
+        S3_BUCKET: !Ref S3BucketName
+        AWS_REGION_NAME: !Ref AwsRegion
+        API_KEY: !Ref ApiKey
+        BEDROCK_LLM_MODEL: "anthropic.claude-3-5-haiku-20241022-v1:0"
+        BEDROCK_EMBED_MODEL: "amazon.titan-embed-text-v2:0"
+  Api:
+    # CORS is handled by Lambda (conditional origin allowlist), not here
+    Auth:
+      DefaultAuthorizer: NONE
+    MethodSettings:
+      - ResourcePath: "/*"
+        HttpMethod: "*"
+        ThrottlingBurstLimit: 100
+        ThrottlingRateLimit: 50
+
+Resources:
+  RecruiterApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: recruiter-assistant-api
+      StageName: prod
+
+  ChatFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Role: !Ref LambdaExecutionRoleArn
+      FunctionName: recruiter-assistant-chat
+      CodeUri: functions/chat/
+      Handler: handler.lambda_handler
+      Description: "RAG chat endpoint — retrieves resume chunks from numpy index, calls Bedrock Claude"
+      Events:
+        ChatPost:
+          Type: Api
+          Properties:
+            RestApiId: !Ref RecruiterApi
+            Path: /api/chat
+            Method: POST
+        ChatOptions:
+          Type: Api
+          Properties:
+            RestApiId: !Ref RecruiterApi
+            Path: /api/chat
+            Method: OPTIONS
+
+  MetricsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Role: !Ref LambdaExecutionRoleArn
+      FunctionName: recruiter-assistant-metrics
+      CodeUri: functions/metrics/
+      Handler: handler.lambda_handler
+      Description: "CloudWatch self-metrics endpoint — returns p50/p99 API latency and invocation count"
+      Events:
+        MetricsGet:
+          Type: Api
+          Properties:
+            RestApiId: !Ref RecruiterApi
+            Path: /api/metrics
+            Method: GET
+        MetricsOptions:
+          Type: Api
+          Properties:
+            RestApiId: !Ref RecruiterApi
+            Path: /api/metrics
+            Method: OPTIONS
+
+Outputs:
+  ApiGatewayEndpoint:
+    Description: "API Gateway base URL — set as NEXT_PUBLIC_API_URL in Vercel"
+    Value: !Sub "https://${RecruiterApi}.execute-api.${AWS::Region}.amazonaws.com/prod"
