@@ -52,3 +52,5 @@ frontend/.env.production
 .DS_Store
 Thumbs.db
 .gstack/
+
+.vercel

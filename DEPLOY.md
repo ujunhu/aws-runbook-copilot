@@ -94,7 +94,14 @@ python scripts/ingest.py \
 
 ---
 
-## 6. Configure Vercel
+## 6. Configure local environment (for local dev)
+
+```bash
+cp frontend/.env.local.example frontend/.env.local
+# Edit frontend/.env.local — fill in API_URL (ApiGatewayEndpoint) and API_SECRET (your key)
+```
+
+## 7. Configure Vercel (for production)
 
 ```bash
 vercel env add API_URL production               # paste ApiGatewayEndpoint (server-side only)
@@ -112,7 +119,7 @@ Then redeploy SAM.
 
 ---
 
-## 7. Verify end-to-end
+## 8. Verify end-to-end
 
 ```bash
 # Should return 403

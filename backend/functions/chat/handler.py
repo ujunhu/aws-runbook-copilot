@@ -26,7 +26,7 @@ logger.setLevel(logging.INFO)
 
 S3_BUCKET = os.environ["S3_BUCKET"]
 LLM_MODEL = os.environ.get(
-    "BEDROCK_LLM_MODEL", "anthropic.claude-3-5-haiku-20241022-v1:0"
+    "BEDROCK_LLM_MODEL", "us.anthropic.claude-haiku-4-5-20251001-v1:0"
 )
 EMBED_MODEL = os.environ.get("BEDROCK_EMBED_MODEL", "amazon.titan-embed-text-v2:0")
 REGION = os.environ.get("AWS_REGION_NAME", "us-east-1")

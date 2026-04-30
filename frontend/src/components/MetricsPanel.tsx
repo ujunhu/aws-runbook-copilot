@@ -220,7 +220,7 @@ export default function MetricsPanel() {
         {[
           ["Runtime", "Python 3.12 · Lambda"],
           ["Vector DB", "S3 + numpy cosine sim"],
-          ["LLM", "Bedrock · Claude Haiku"],
+          ["LLM", "Bedrock · Claude Haiku 4.5"],
           ["Region", "us-east-1"],
         ].map(([k, v]) => (
           <div key={k} className="flex justify-between text-xs">

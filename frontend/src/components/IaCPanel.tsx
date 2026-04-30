@@ -11,7 +11,7 @@ const STACK = `recruiter-assistant (us-east-1)
 ├── Lambda: recruiter-assistant-metrics
 │   ├── Runtime: Python 3.12
 │   └── CloudWatch: GetMetricData
-└── S3: lancedb-001520131337
+└── S3: recruiter-assistant-lancedb-<account-id>
     └── index.npz (vector store)
 
 Terraform: IAM role + CloudWatch log groups

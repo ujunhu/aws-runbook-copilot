@@ -1,17 +1,20 @@
 """
-Ingest script: chunk resume + Arkibuna writeup + AWS internship notes,
-embed with Bedrock Titan, save as numpy .npz index, upload to S3.
+Ingest script: chunk resume + Arkibuna writeup + AWS internship notes +
+any extra markdown files, embed with Bedrock Titan, save as numpy .npz
+index, upload to S3.
 
 Usage:
   python scripts/ingest.py \
     --resume data/resume.md \
     --arkibuna data/arkibuna.md \
     --aws-intern data/aws_cse_intern.md \
+    --docs-dir data/ \
     --bucket <s3-bucket-name> \
     --region us-east-1
 """
 
 import argparse
+import glob
 import json
 import os
 import re
@@ -160,6 +163,30 @@ def chunk_arkibuna(path: str) -> list[dict]:
     return _chunk_by_paragraphs(path, "arkibuna", "marketing", "Arkibuna case study")
 
 
+def chunk_doc(path: str) -> list[dict]:
+    """Generic markdown chunker: splits by H1/H2/H3, then by paragraph within each section."""
+    if not os.path.exists(path):
+        print(f"ERROR: {os.path.basename(path)} not found at {path}")
+        sys.exit(1)
+    text = open(path, encoding="utf-8").read()
+    raw_sections = re.split(r"\n(?=#{1,3} )", text)
+    all_chunks: list[dict] = []
+    for section in raw_sections:
+        section = section.strip()
+        if not section or len(section.split()) < 10:
+            continue
+        first_line = section.splitlines()[0].strip()
+        heading = re.sub(r"^#{1,3}\s*", "", first_line)
+        source = os.path.splitext(os.path.basename(path))[0]
+        raw_paras = [p.strip() for p in re.split(r"\n\n+", section) if p.strip()]
+        for para in raw_paras:
+            if len(para.split()) < 10:
+                continue
+            all_chunks.append({"text": para, "source": source, "category": "doc", "title": heading})
+    print(f"  chunk_doc: {len(all_chunks)} sections from {path}")
+    return all_chunks
+
+
 def chunk_aws_intern(path: str) -> list[dict]:
     """Chunk AWS internship notes by H2/H3 section, then by paragraph within each."""
     if not os.path.exists(path):
@@ -198,6 +225,8 @@ def main():
     parser.add_argument("--resume", required=True)
     parser.add_argument("--arkibuna", required=True)
     parser.add_argument("--aws-intern", dest="aws_intern", default=None)
+    parser.add_argument("--docs-dir", dest="docs_dir", default=None,
+                        help="Directory of extra .md files to ingest (skips resume/arkibuna/aws_cse_intern)")
     parser.add_argument("--bucket", required=True)
     parser.add_argument("--region", default="us-east-1")
     args = parser.parse_args()
@@ -208,6 +237,15 @@ def main():
     all_chunks = chunk_resume(args.resume) + chunk_arkibuna(args.arkibuna)
     if args.aws_intern:
         all_chunks += chunk_aws_intern(args.aws_intern)
+
+    if args.docs_dir:
+        skip = {os.path.basename(args.resume), os.path.basename(args.arkibuna)}
+        if args.aws_intern:
+            skip.add(os.path.basename(args.aws_intern))
+        for md_path in sorted(glob.glob(os.path.join(args.docs_dir, "*.md"))):
+            if os.path.basename(md_path) in skip:
+                continue
+            all_chunks += chunk_doc(md_path)
     if not all_chunks:
         print("ERROR: No chunks produced — check source files")
         sys.exit(1)
