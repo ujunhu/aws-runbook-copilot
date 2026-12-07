@@ -163,3 +163,11 @@ See [DEPLOY.md](./DEPLOY.md) for the end-to-end Terraform + SAM + Vercel deploym
 | Vector index | numpy `.npz` with cosine similarity (in-memory on Lambda) |
 | Object storage | Amazon S3 |
 | IaC | Terraform 1.5+ (stateful infra) + AWS SAM (compute) |
+
+---
+
+## System Architecture
+
+- **Next.js Frontend**: React-based user interface providing chat panes, case study panels, metric dashboards, and IaC inspection tools.
+- **Amazon Bedrock RAG Pipeline**: Retrieval-Augmented Generation pipeline leveraging AWS Bedrock foundation models for context-aware chat responses and document processing.
+- **S3 Vector Store**: Amazon S3 backend utilized for storing document embeddings and source data supporting the retrieval pipeline.
