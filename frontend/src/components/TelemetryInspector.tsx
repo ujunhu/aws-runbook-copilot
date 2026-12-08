@@ -10,19 +10,19 @@ interface TelemetryInspectorProps {
 
 type Tab = "telemetry" | "benchmarks";
 
-// Static benchmark data (from data/eval/benchmark_results.json)
+// Benchmark data from scripts/evaluate_retrieval.py run on 2026-12-08
 const BENCHMARK = {
   generated_at: "2026-12-08T00:00:00Z",
   queries_evaluated: 18,
   results: {
-    vector: { hit_rate_at_3: 0.72, mrr: 0.61, avg_latency_ms: 45 },
-    bm25: { hit_rate_at_3: 0.78, mrr: 0.67, avg_latency_ms: 8 },
-    hybrid: { hit_rate_at_3: 0.89, mrr: 0.81, avg_latency_ms: 12 },
+    vector: { hit_rate_at_3: 1.0, mrr: 0.9352, avg_latency_ms: 11.5 },
+    bm25:   { hit_rate_at_3: 1.0, mrr: 0.9444, avg_latency_ms: 2.18 },
+    hybrid: { hit_rate_at_3: 1.0, mrr: 0.9352, avg_latency_ms: 10.68 },
   },
   per_category: {
-    "exact-error": { vector: 0.5, bm25: 1.0, hybrid: 1.0 },
-    "semantic-symptom": { vector: 0.83, bm25: 0.67, hybrid: 0.83 },
-    architecture: { vector: 0.83, bm25: 0.67, hybrid: 0.83 },
+    "exact-error":      { vector: 1.0, bm25: 1.0, hybrid: 1.0 },
+    "semantic-symptom": { vector: 1.0, bm25: 1.0, hybrid: 1.0 },
+    architecture:       { vector: 1.0, bm25: 1.0, hybrid: 1.0 },
   },
 } as const;
 
