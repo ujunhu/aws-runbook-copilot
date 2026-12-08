@@ -9,9 +9,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Junhu Woo — Cloud Portfolio",
+  title: "Junhu Woo — AWS Cloud Incident & Architecture Copilot",
   description:
-    "AI-powered recruiter assistant showcasing Junhu Woo's AWS and cloud engineering experience.",
+    "Production-grade Hybrid RAG workbench: BM25 + Amazon Titan Vector RRF fusion, confidence guardrails, and live retrieval observability.",
 };
 
 export default function RootLayout({
