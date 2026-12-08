@@ -1,0 +1,38 @@
+{
+  "generated_at": "2026-12-08T12:00:04Z",
+  "queries_evaluated": 18,
+  "results": {
+    "vector": {
+      "hit_rate_at_3": 1.0,
+      "mrr": 0.9352,
+      "avg_latency_ms": 11.5
+    },
+    "bm25": {
+      "hit_rate_at_3": 1.0,
+      "mrr": 0.9444,
+      "avg_latency_ms": 2.18
+    },
+    "hybrid": {
+      "hit_rate_at_3": 1.0,
+      "mrr": 0.9352,
+      "avg_latency_ms": 10.68
+    }
+  },
+  "per_category": {
+    "exact-error": {
+      "vector": 1.0,
+      "bm25": 1.0,
+      "hybrid": 1.0
+    },
+    "semantic-symptom": {
+      "vector": 1.0,
+      "bm25": 1.0,
+      "hybrid": 1.0
+    },
+    "architecture": {
+      "vector": 1.0,
+      "bm25": 1.0,
+      "hybrid": 1.0
+    }
+  }
+}

@@ -33,7 +33,7 @@ function DefaultPanel() {
           className="text-xs leading-relaxed"
           style={{ color: "var(--text-muted)" }}
         >
-          Ask me about Junhu's cloud experience, marketing projects, or
+          Ask me about Junhu&apos;s cloud experience, marketing projects, or
           infrastructure work. The panel on the right updates dynamically based
           on the topic.
         </p>

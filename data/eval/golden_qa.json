@@ -1,0 +1,128 @@
+[
+  {
+    "id": "gq-001",
+    "query": "CrashLoopBackOff with AccessDeniedException and InvalidIdentityToken in EKS pod using IRSA",
+    "service": "eks-emr",
+    "category": "exact-error",
+    "expected_chunk_ids": ["eks-crashloop-irsa-s3"]
+  },
+  {
+    "id": "gq-002",
+    "query": "EMRContainers.JobRun.FAILED NodeNotReady ProvisioningFailed Karpenter",
+    "service": "eks-emr",
+    "category": "exact-error",
+    "expected_chunk_ids": ["emr-eks-virtual-cluster-failure"]
+  },
+  {
+    "id": "gq-003",
+    "query": "AccessDenied when calling AssumeRole is not authorized to assume role cross-account",
+    "service": "iam",
+    "category": "exact-error",
+    "expected_chunk_ids": ["iam-cross-account-assumerole-denied"]
+  },
+  {
+    "id": "gq-004",
+    "query": "Lambda TooManyRequestsException Rate Exceeded 429 throttling",
+    "service": "lambda",
+    "category": "exact-error",
+    "expected_chunk_ids": ["lambda-concurrency-throttling"]
+  },
+  {
+    "id": "gq-005",
+    "query": "Bedrock ThrottlingException 503 ServiceUnavailableException exponential backoff",
+    "service": "bedrock",
+    "category": "exact-error",
+    "expected_chunk_ids": ["bedrock-503-throttling-backoff"]
+  },
+  {
+    "id": "gq-006",
+    "query": "S3 AccessDenied 403 Forbidden AllAccessDisabled bucket policy",
+    "service": "s3-vpc",
+    "category": "exact-error",
+    "expected_chunk_ids": ["s3-access-denied-bucket-policy"]
+  },
+  {
+    "id": "gq-007",
+    "query": "EKS pod keeps restarting because it cannot get AWS credentials to access S3 bucket",
+    "service": "eks-emr",
+    "category": "semantic-symptom",
+    "expected_chunk_ids": ["eks-crashloop-irsa-s3"]
+  },
+  {
+    "id": "gq-008",
+    "query": "My IAM role in another AWS account is being denied even though trust policy looks correct",
+    "service": "iam",
+    "category": "semantic-symptom",
+    "expected_chunk_ids": ["iam-cross-account-assumerole-denied"]
+  },
+  {
+    "id": "gq-009",
+    "query": "Lambda function is getting throttled during traffic spikes and jobs are failing",
+    "service": "lambda",
+    "category": "semantic-symptom",
+    "expected_chunk_ids": ["lambda-concurrency-throttling"]
+  },
+  {
+    "id": "gq-010",
+    "query": "Amazon Bedrock API calls are failing intermittently under high load",
+    "service": "bedrock",
+    "category": "semantic-symptom",
+    "expected_chunk_ids": ["bedrock-503-throttling-backoff"]
+  },
+  {
+    "id": "gq-011",
+    "query": "EC2 instance inside VPC cannot reach S3, requests fail with connection refused",
+    "service": "s3-vpc",
+    "category": "semantic-symptom",
+    "expected_chunk_ids": ["s3-vpc-gateway-endpoint-routing"]
+  },
+  {
+    "id": "gq-012",
+    "query": "SQS Lambda trigger keeps retrying the same broken message and never makes progress",
+    "service": "lambda",
+    "category": "semantic-symptom",
+    "expected_chunk_ids": ["lambda-sqs-poison-pill"]
+  },
+  {
+    "id": "gq-013",
+    "query": "How should I architect IRSA for EKS pods to securely access AWS services without long-lived credentials?",
+    "service": "eks-emr",
+    "category": "architecture",
+    "expected_chunk_ids": ["eks-crashloop-irsa-s3", "eks-irsa-oidc-trust-error"]
+  },
+  {
+    "id": "gq-014",
+    "query": "What is the recommended IAM permission boundary and SCP design for a multi-account AWS organization?",
+    "service": "iam",
+    "category": "architecture",
+    "expected_chunk_ids": ["iam-scp-explicit-deny", "iam-cross-account-assumerole-denied"]
+  },
+  {
+    "id": "gq-015",
+    "query": "How do I design a serverless architecture with Lambda and SQS that handles failures and dead-letter queues?",
+    "service": "lambda",
+    "category": "architecture",
+    "expected_chunk_ids": ["lambda-sqs-poison-pill", "lambda-concurrency-throttling"]
+  },
+  {
+    "id": "gq-016",
+    "query": "What architecture patterns reduce Bedrock RAG costs and optimize context window usage?",
+    "service": "bedrock",
+    "category": "architecture",
+    "expected_chunk_ids": ["bedrock-rag-context-window-optimization"]
+  },
+  {
+    "id": "gq-017",
+    "query": "How do I set up S3 VPC gateway endpoints to avoid NAT Gateway data transfer charges?",
+    "service": "s3-vpc",
+    "category": "architecture",
+    "expected_chunk_ids": ["s3-vpc-gateway-endpoint-routing", "s3-nat-gateway-cross-az-cost"]
+  },
+  {
+    "id": "gq-018",
+    "query": "What are the best practices for cross-account S3 bucket access using IAM roles?",
+    "service": "s3-vpc",
+    "category": "architecture",
+    "expected_chunk_ids": ["s3-cross-account-role-access"]
+  }
+]
