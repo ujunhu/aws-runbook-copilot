@@ -72,8 +72,9 @@ export default function MetricsPanel() {
   }, []);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetch_();
-    const id = setInterval(fetch_, 60_000);
+    const id = setInterval(() => { void fetch_(); }, 60_000);
     return () => clearInterval(id);
   }, [fetch_]);
 
