@@ -1,21 +1,21 @@
 {
-  "generated_at": "2026-12-08T12:00:04Z",
+  "generated_at": "2026-12-08T12:18:30Z",
   "queries_evaluated": 18,
   "results": {
     "vector": {
       "hit_rate_at_3": 1.0,
-      "mrr": 0.9352,
-      "avg_latency_ms": 11.5
+      "mrr": 0.9167,
+      "avg_latency_ms": 16.6
     },
     "bm25": {
       "hit_rate_at_3": 1.0,
-      "mrr": 0.9444,
-      "avg_latency_ms": 2.18
+      "mrr": 0.9352,
+      "avg_latency_ms": 1.31
     },
     "hybrid": {
       "hit_rate_at_3": 1.0,
       "mrr": 0.9352,
-      "avg_latency_ms": 10.68
+      "avg_latency_ms": 17.44
     }
   },
   "per_category": {

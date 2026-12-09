@@ -583,3 +583,194 @@ aws s3api put-bucket-ownership-controls \
 ```
 
 After enabling `BucketOwnerEnforced`, re-upload objects from Account B so Account A automatically becomes the owner, enabling full policy-based access control.
+
+---
+
+## NAT Gateway Outbound Internet Unreachable — Private Subnet Routing Misconfiguration
+<!--
+id: s3-vpc-nat-gateway-internet-unreachable
+service: s3-vpc
+error_codes: ["connect: connection timed out", "dial tcp: i/o timeout", "No route to host", "Network is unreachable"]
+doc_type: runbook
+severity: high
+reference_url: https://docs.aws.amazon.com/vpc/latest/userguide/vpc-nat-gateway.html
+-->
+
+**Symptoms**
+
+EC2 instances, ECS tasks, or Lambda functions in a private subnet cannot reach the internet despite a NAT Gateway being provisioned:
+```
+curl: (28) Failed to connect to example.com port 443 after 30000 ms: Connection timed out
+```
+Or from a containerized workload or Lambda VPC:
+```
+dial tcp: lookup api.example.com on 169.254.169.253:53: read udp: i/o timeout
+connect: connection timed out
+```
+Outbound connections time out silently. Inbound traffic through an ALB or API Gateway continues to work, isolating the problem to egress. Adding a public IP directly to the instance resolves the issue, confirming the NAT Gateway path is broken.
+
+**Root Cause**
+
+Outbound internet access from a private subnet requires a correctly chained path: **Private Subnet → Private Route Table (0.0.0.0/0 → nat-\*) → NAT Gateway (in public subnet) → Public Route Table (0.0.0.0/0 → igw-\*) → Internet Gateway**. Any break in this chain silently drops traffic. The four most common failure modes are:
+
+1. **NAT Gateway placed in a private subnet**: A NAT Gateway must reside in a **public subnet** (a subnet with a route table entry `0.0.0.0/0 → igw-*`) with an Elastic IP. Placing it in a private subnet means the NAT Gateway has no path to the internet and cannot forward traffic — the AWS Console allows this but the gateway becomes non-functional for internet egress.
+
+2. **Public subnet route table missing IGW route**: Even if the NAT Gateway is in a correctly labeled "public" subnet, if that subnet's route table lacks `0.0.0.0/0 → igw-*`, outbound traffic from the NAT Gateway is dropped. The Internet Gateway must be attached to the VPC and explicitly listed in the public subnet's route table.
+
+3. **Private subnet route table missing NAT route**: The private subnet's route table must contain a default route `0.0.0.0/0 → nat-<id>`. Without this route, traffic with no more-specific match is dropped. This is the most common misconfiguration after creating a NAT Gateway without updating existing private route tables.
+
+4. **Stateless NACL blocking ephemeral return ports**: Network ACLs evaluate each direction independently. Outbound traffic from the instance leaves on port 443, but the **return traffic** arrives on ephemeral ports (1024–65535). If NACL inbound rules on the private subnet (or the public subnet hosting the NAT Gateway) do not allow inbound TCP on ports 1024–65535, return packets are silently dropped and all connections appear to time out.
+
+**Diagnostic AWS CLI**
+
+```bash
+# 1. Check NAT Gateway state and confirm it is in the correct subnet
+VPC_ID=vpc-0abc123
+aws ec2 describe-nat-gateways \
+  --filter "Name=vpc-id,Values=$VPC_ID" \
+  --query "NatGateways[*].{Id:NatGatewayId,State:State,Subnet:SubnetId,EIP:NatGatewayAddresses[0].PublicIp}"
+
+# 2. Verify the NAT Gateway's subnet has an IGW route (confirms it is public)
+NAT_SUBNET=subnet-0abc123
+aws ec2 describe-route-tables \
+  --filters "Name=association.subnet-id,Values=$NAT_SUBNET" \
+  --query "RouteTables[*].Routes[?starts_with(GatewayId,'igw-')]"
+
+# 3. Check private subnet route table for NAT Gateway default route
+PRIVATE_SUBNET=subnet-0def456
+aws ec2 describe-route-tables \
+  --filters "Name=association.subnet-id,Values=$PRIVATE_SUBNET" \
+  --query "RouteTables[*].{Id:RouteTableId,Routes:Routes}"
+
+# 4. Confirm Internet Gateway is attached to the VPC
+aws ec2 describe-internet-gateways \
+  --filters "Name=attachment.vpc-id,Values=$VPC_ID" \
+  --query "InternetGateways[*].{Id:InternetGatewayId,State:Attachments[0].State}"
+
+# 5. Check NACL rules on the private subnet for ephemeral inbound allowance
+aws ec2 describe-network-acls \
+  --filters "Name=association.subnet-id,Values=$PRIVATE_SUBNET" \
+  --query "NetworkAcls[*].{Id:NetworkAclId,Inbound:Entries[?Egress==\`false\`],Outbound:Entries[?Egress==\`true\`]}"
+
+# 6. Check NACL rules on the public subnet (NAT Gateway host)
+aws ec2 describe-network-acls \
+  --filters "Name=association.subnet-id,Values=$NAT_SUBNET" \
+  --query "NetworkAcls[*].{Id:NetworkAclId,Inbound:Entries[?Egress==\`false\`],Outbound:Entries[?Egress==\`true\`]}"
+
+# 7. Verify NAT Gateway Elastic IP allocation
+NAT_ID=nat-0abc123
+aws ec2 describe-nat-gateways \
+  --nat-gateway-ids $NAT_ID \
+  --query "NatGateways[0].NatGatewayAddresses"
+
+# 8. Check subnets to identify public vs private by route table
+aws ec2 describe-subnets \
+  --filters "Name=vpc-id,Values=$VPC_ID" \
+  --query "Subnets[*].{Id:SubnetId,AZ:AvailabilityZone,CIDR:CidrBlock,MapPublicIp:MapPublicIpOnLaunch}"
+```
+
+**Remediation (Terraform / Config)**
+
+Correct placement of the NAT Gateway in a public subnet with proper routing and NACL rules:
+
+```hcl
+# 1. Internet Gateway for the VPC
+resource "aws_internet_gateway" "main" {
+  vpc_id = aws_vpc.main.id
+  tags   = { Name = "main-igw" }
+}
+
+# 2. Elastic IP for NAT Gateway (required)
+resource "aws_eip" "nat" {
+  domain     = "vpc"
+  depends_on = [aws_internet_gateway.main]
+  tags       = { Name = "nat-eip" }
+}
+
+# 3. NAT Gateway must be in a PUBLIC subnet (not private)
+resource "aws_nat_gateway" "main" {
+  allocation_id = aws_eip.nat.id
+  subnet_id     = aws_subnet.public.id  # Must reference a public subnet
+  depends_on    = [aws_internet_gateway.main]
+  tags          = { Name = "nat-gateway" }
+}
+
+# 4. Public subnet route table with IGW default route
+resource "aws_route_table" "public" {
+  vpc_id = aws_vpc.main.id
+  tags   = { Name = "public-rt" }
+}
+
+resource "aws_route" "public_igw" {
+  route_table_id         = aws_route_table.public.id
+  destination_cidr_block = "0.0.0.0/0"
+  gateway_id             = aws_internet_gateway.main.id
+}
+
+resource "aws_route_table_association" "public" {
+  subnet_id      = aws_subnet.public.id
+  route_table_id = aws_route_table.public.id
+}
+
+# 5. Private subnet route table with NAT Gateway default route
+resource "aws_route_table" "private" {
+  vpc_id = aws_vpc.main.id
+  tags   = { Name = "private-rt" }
+}
+
+resource "aws_route" "private_nat" {
+  route_table_id         = aws_route_table.private.id
+  destination_cidr_block = "0.0.0.0/0"
+  nat_gateway_id         = aws_nat_gateway.main.id
+}
+
+resource "aws_route_table_association" "private" {
+  subnet_id      = aws_subnet.private.id
+  route_table_id = aws_route_table.private.id
+}
+
+# 6. NACL rules — allow ephemeral return traffic (stateless, both directions required)
+resource "aws_network_acl_rule" "private_inbound_ephemeral" {
+  network_acl_id = aws_network_acl.private.id
+  rule_number    = 100
+  protocol       = "tcp"
+  rule_action    = "allow"
+  egress         = false
+  cidr_block     = "0.0.0.0/0"
+  from_port      = 1024
+  to_port        = 65535
+}
+
+resource "aws_network_acl_rule" "private_outbound_https" {
+  network_acl_id = aws_network_acl.private.id
+  rule_number    = 110
+  protocol       = "tcp"
+  rule_action    = "allow"
+  egress         = true
+  cidr_block     = "0.0.0.0/0"
+  from_port      = 443
+  to_port        = 443
+}
+
+resource "aws_network_acl_rule" "public_inbound_ephemeral" {
+  network_acl_id = aws_network_acl.public.id
+  rule_number    = 100
+  protocol       = "tcp"
+  rule_action    = "allow"
+  egress         = false
+  cidr_block     = "0.0.0.0/0"
+  from_port      = 1024
+  to_port        = 65535
+}
+
+resource "aws_network_acl_rule" "public_outbound_https" {
+  network_acl_id = aws_network_acl.public.id
+  rule_number    = 110
+  protocol       = "tcp"
+  rule_action    = "allow"
+  egress         = true
+  cidr_block     = "0.0.0.0/0"
+  from_port      = 443
+  to_port        = 443
+}
+```

@@ -317,11 +317,11 @@ export async function hybridRetrieve(params: {
     sc.finalRank = idx + 1;
   });
 
-  const topChunks = pruneTrailing(scoredChunks.slice(0, topK));
-  const confidence = computeConfidence(topChunks, queryTokens);
+  const prunedChunks = pruneTrailing(scoredChunks.slice(0, topK));
+  const confidence = computeConfidence(prunedChunks, queryTokens);
 
   return {
-    chunks: topChunks,
+    chunks: prunedChunks,
     confidence,
     mode,
     retrievalMs: Date.now() - startMs,

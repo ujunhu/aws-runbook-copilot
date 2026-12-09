@@ -93,6 +93,9 @@ function buildFallbackAnswer(query: string, chunks: ScoredChunk[]): string {
     return "No relevant runbook sections were found for your query.";
   }
 
+  // Strip outer quotes to avoid ""query"" double-quoting
+  const displayQuery = query.replace(/^["']+|["']+$/g, "");
+
   const excerpts = chunks
     .slice(0, 3)
     .map(
@@ -102,7 +105,7 @@ function buildFallbackAnswer(query: string, chunks: ScoredChunk[]): string {
     .join("\n\n");
 
   return (
-    `Based on the retrieved runbook sections for "${query}":\n\n` +
+    `Based on the retrieved runbook sections for "${displayQuery}":\n\n` +
     excerpts +
     "\n\n*Note: AWS Bedrock was unavailable; this answer is synthesized directly from runbook excerpts.*"
   );
