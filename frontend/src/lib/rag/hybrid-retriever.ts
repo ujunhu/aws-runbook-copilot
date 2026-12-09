@@ -100,11 +100,42 @@ function vectorScoreProxy(
   return dot / (Math.sqrt(queryMag) * Math.sqrt(docMag));
 }
 
-/** Determine confidence level from the top RRF score */
-function computeConfidence(topScore: number): ConfidenceLevel {
-  if (topScore > 0.015) return "high";
-  if (topScore > 0.008) return "medium";
-  return "low";
+const STOPWORD_MAX_LEN = 2;
+
+/** Determine confidence level using score thresholds, query-term coverage, and rank-1 dominance */
+function computeConfidence(
+  topScore: number,
+  chunks: ScoredChunk[],
+  query: string
+): ConfidenceLevel {
+  if (topScore <= 0.008) return "low";
+  if (topScore <= 0.015) return "medium";
+
+  if (chunks.length === 0) return "medium";
+
+  // Query-term coverage: fraction of meaningful query tokens found in top-1 chunk
+  const queryTerms = [...new Set(tokenize(query).filter((t) => t.length > STOPWORD_MAX_LEN))];
+  if (queryTerms.length > 0) {
+    const topContent = (
+      chunks[0].chunk.text +
+      " " +
+      chunks[0].chunk.title +
+      " " +
+      chunks[0].chunk.errorCodes.join(" ")
+    ).toLowerCase();
+    const matchCount = queryTerms.filter((t) => topContent.includes(t.toLowerCase())).length;
+    const coverage = matchCount / queryTerms.length;
+    const minCoverage = queryTerms.length === 1 ? 1.0 : 0.6;
+    if (coverage < minCoverage) return "medium";
+  }
+
+  // Top-1 dominance: top score must be meaningfully ahead of rank-2
+  if (chunks.length >= 2) {
+    const secondScore = chunks[1].rrfScore;
+    if (secondScore > 0 && topScore < secondScore * 1.15) return "medium";
+  }
+
+  return "high";
 }
 
 export async function hybridRetrieve(params: {
@@ -241,10 +272,19 @@ export async function hybridRetrieve(params: {
   const topChunks = scoredChunks.slice(0, topK);
 
   const topScore = topChunks.length > 0 ? topChunks[0].rrfScore : 0;
-  const confidence = computeConfidence(topScore);
+
+  // Prune citations scoring < 40% of top-1 score; always preserve rank-1
+  let prunedChunks = topChunks;
+  if (topScore > 0 && topChunks.length > 0) {
+    const threshold = topScore * 0.4;
+    prunedChunks = topChunks.filter((sc) => sc.rrfScore >= threshold);
+    if (prunedChunks.length === 0) prunedChunks = [topChunks[0]];
+  }
+
+  const confidence = computeConfidence(topScore, prunedChunks, query);
 
   return {
-    chunks: topChunks,
+    chunks: prunedChunks,
     confidence,
     mode,
     retrievalMs: Date.now() - startMs,

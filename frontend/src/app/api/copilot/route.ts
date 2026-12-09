@@ -39,21 +39,60 @@ function buildCitations(chunks: ScoredChunk[]): CitationItem[] {
   }));
 }
 
+function stripMarkdownHeadings(text: string): string {
+  return text
+    .split("\n")
+    .map((line) => line.replace(/^#{1,6}\s+/, ""))
+    .join("\n")
+    .trim();
+}
+
+function truncateAtSentenceBoundary(text: string, maxLength: number): string {
+  if (text.length <= maxLength) return text;
+
+  const slice = text.substring(0, maxLength);
+  const minPos = Math.floor(maxLength * 0.4);
+
+  let lastSentenceEnd = -1;
+  const sentenceRe = /[.!?](?=\s|$)/g;
+  let match: RegExpExecArray | null;
+  while ((match = sentenceRe.exec(slice)) !== null) {
+    if (match.index >= minPos) {
+      lastSentenceEnd = match.index + 1;
+    }
+  }
+
+  if (lastSentenceEnd > 0) {
+    return slice.substring(0, lastSentenceEnd).trimEnd();
+  }
+
+  const lastSpace = slice.lastIndexOf(" ");
+  if (lastSpace > 0) {
+    return slice.substring(0, lastSpace) + "...";
+  }
+
+  return slice + "...";
+}
+
 function buildFallbackAnswer(query: string, chunks: ScoredChunk[]): string {
   if (chunks.length === 0) {
     return "No relevant runbook sections were found for your query.";
   }
 
+  // Strip outer quotes to avoid ""query"" double-quoting
+  const displayQuery = query.replace(/^["']+|["']+$/g, "");
+
   const excerpts = chunks
     .slice(0, 3)
-    .map(
-      (sc, i) =>
-        `[${i + 1}] **${sc.chunk.title}** (${sc.chunk.service})\n${sc.chunk.text.substring(0, 400).trim()}`
-    )
+    .map((sc, i) => {
+      const cleanText = stripMarkdownHeadings(sc.chunk.text);
+      const excerpt = truncateAtSentenceBoundary(cleanText, 400);
+      return `[${i + 1}] **${sc.chunk.title}** (${sc.chunk.service})\n${excerpt}`;
+    })
     .join("\n\n");
 
   return (
-    `Based on the retrieved runbook sections for "${query}":\n\n` +
+    `Based on the retrieved runbook sections for "${displayQuery}":\n\n` +
     excerpts +
     "\n\n*Note: AWS Bedrock was unavailable; this answer is synthesized directly from runbook excerpts.*"
   );
