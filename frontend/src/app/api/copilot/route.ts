@@ -22,6 +22,55 @@ function computeCost(inputTokens: number, outputTokens: number): number {
   );
 }
 
+/**
+ * Strip markdown heading syntax, collapse excess blank lines, and truncate at a
+ * sentence or word boundary — never mid-word.
+ */
+function sanitizeExcerpt(text: string, maxLength: number): string {
+  const cleaned = text
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
+  if (cleaned.length <= maxLength) return cleaned;
+
+  const limited = cleaned.substring(0, maxLength);
+
+  // Prefer last sentence terminator (. ! ?) followed by whitespace or at boundary
+  let sentenceEndIdx = -1;
+  for (let i = limited.length - 1; i >= 0; i--) {
+    const ch = limited[i];
+    if (ch === "." || ch === "!" || ch === "?") {
+      const next = limited[i + 1];
+      if (next === undefined || /\s/.test(next)) {
+        sentenceEndIdx = i;
+        break;
+      }
+    }
+  }
+
+  if (sentenceEndIdx + 1 >= maxLength * 0.5) {
+    return cleaned.substring(0, sentenceEndIdx + 1).trim();
+  }
+
+  // Fall back to last whitespace boundary
+  let wsIdx = -1;
+  for (let i = limited.length - 1; i >= 0; i--) {
+    if (/\s/.test(limited[i])) {
+      wsIdx = i;
+      break;
+    }
+  }
+
+  if (wsIdx <= 0) {
+    // Single long token with no preceding whitespace
+    return limited.trim() + "...";
+  }
+
+  const truncated = limited.substring(0, wsIdx).replace(/[,;:!?]+$/, "").trim();
+  return truncated + "...";
+}
+
 function buildCitations(chunks: ScoredChunk[]): CitationItem[] {
   return chunks.map((sc, idx) => ({
     index: idx + 1,
@@ -31,7 +80,7 @@ function buildCitations(chunks: ScoredChunk[]): CitationItem[] {
     docType: sc.chunk.docType,
     severity: sc.chunk.severity,
     errorCodes: sc.chunk.errorCodes,
-    excerpt: sc.chunk.text.substring(0, 300).trim(),
+    excerpt: sanitizeExcerpt(sc.chunk.text, 300),
     referenceUrl: sc.chunk.referenceUrl,
     bm25Score: sc.bm25Score,
     vectorScore: sc.vectorScore,
@@ -48,7 +97,7 @@ function buildFallbackAnswer(query: string, chunks: ScoredChunk[]): string {
     .slice(0, 3)
     .map(
       (sc, i) =>
-        `[${i + 1}] **${sc.chunk.title}** (${sc.chunk.service})\n${sc.chunk.text.substring(0, 400).trim()}`
+        `[${i + 1}] **${sc.chunk.title}** (${sc.chunk.service})\n${sanitizeExcerpt(sc.chunk.text, 400)}`
     )
     .join("\n\n");
 
@@ -90,7 +139,6 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
   const { query, serviceFilter, retrievalMode } = body as Partial<CopilotRequest>;
 
-  // --- Input validation ---
   if (!query || typeof query !== "string" || query.trim().length === 0) {
     return NextResponse.json({ error: "query must be a non-empty string" }, { status: 400 });
   }
@@ -125,10 +173,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     topK: 5,
   });
 
-  const citations = buildCitations(retrieval.chunks);
-
-  // --- Low-confidence guardrail ---
-  if (retrieval.confidence === "low") {
+  // --- Out-of-domain guardrail: low confidence OR zero citations ---
+  if (retrieval.confidence === "low" || retrieval.chunks.length === 0) {
     const telemetry: CopilotTelemetry = {
       retrievalMs: retrieval.retrievalMs,
       generationMs: 0,
@@ -144,12 +190,14 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
     const response: CopilotResponse = {
       answer: buildLowConfidenceAnswer(),
-      citations,
+      citations: [],
       telemetry,
     };
 
     return NextResponse.json(response);
   }
+
+  const citations = buildCitations(retrieval.chunks);
 
   // --- Build context for Bedrock ---
   const contextBlocks = retrieval.chunks
@@ -173,6 +221,10 @@ ${contextBlocks}`;
 
   const userMessage = query.trim();
 
+  const modelId =
+    process.env.BEDROCK_MODEL_ID ?? "us.anthropic.claude-haiku-4-5-20251001-v1:0";
+  const region = process.env.AWS_REGION ?? "us-east-1";
+
   const generationStart = Date.now();
   let answer: string;
   let inputTokens = 0;
@@ -183,9 +235,7 @@ ${contextBlocks}`;
     const { BedrockRuntimeClient, InvokeModelCommand } =
       await import("@aws-sdk/client-bedrock-runtime");
 
-    const client = new BedrockRuntimeClient({
-      region: process.env.AWS_REGION || "us-east-1",
-    });
+    const client = new BedrockRuntimeClient({ region });
 
     const payload = {
       anthropic_version: "bedrock-2023-05-31",
@@ -195,7 +245,7 @@ ${contextBlocks}`;
     };
 
     const command = new InvokeModelCommand({
-      modelId: "anthropic.claude-haiku-4-5-20251001",
+      modelId,
       contentType: "application/json",
       accept: "application/json",
       body: JSON.stringify(payload),
@@ -214,8 +264,12 @@ ${contextBlocks}`;
 
     inputTokens = responseBody.usage?.input_tokens ?? 0;
     outputTokens = responseBody.usage?.output_tokens ?? 0;
-  } catch {
-    // Bedrock unavailable — synthesize answer from chunks
+  } catch (err: unknown) {
+    const e = err as { name?: string; $metadata?: { httpStatusCode?: number }; message?: string };
+    const name = e?.name ?? "UnknownError";
+    const status = e?.$metadata?.httpStatusCode;
+    const message = e?.message ?? String(err);
+    console.error("[copilot] Bedrock error:", { name, status, message, modelId, region });
     answer = buildFallbackAnswer(query.trim(), retrieval.chunks);
     guardrailTriggered = false;
   }
