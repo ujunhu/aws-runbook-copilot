@@ -60,19 +60,12 @@ function renderMarkdown(text: string): React.ReactNode[] {
   };
 
   const renderInline = (line: string, key: number): React.ReactNode => {
-    // Split on **bold** and `code`
-    const parts = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+    // Precedence: inline code first, then bold (**), then italic (*)
+    const parts = line.split(/(`[^`]+`|\*\*[^*]+\*\*|\*[^*\n]+\*)/g);
     return (
       <span key={key}>
         {parts.map((part, i) => {
-          if (part.startsWith("**") && part.endsWith("**")) {
-            return (
-              <strong key={i} style={{ color: "var(--text-primary)", fontWeight: 600 }}>
-                {part.slice(2, -2)}
-              </strong>
-            );
-          }
-          if (part.startsWith("`") && part.endsWith("`")) {
+          if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
             return (
               <code
                 key={i}
@@ -85,6 +78,20 @@ function renderMarkdown(text: string): React.ReactNode[] {
               >
                 {part.slice(1, -1)}
               </code>
+            );
+          }
+          if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+            return (
+              <strong key={i} style={{ color: "var(--text-primary)", fontWeight: 600 }}>
+                {part.slice(2, -2)}
+              </strong>
+            );
+          }
+          if (part.startsWith("*") && part.endsWith("*") && part.length > 2) {
+            return (
+              <em key={i} style={{ color: "var(--text-primary)" }}>
+                {part.slice(1, -1)}
+              </em>
             );
           }
           return part;
@@ -121,7 +128,7 @@ function renderMarkdown(text: string): React.ReactNode[] {
           className="text-sm font-semibold mt-3 mb-1"
           style={{ color: "var(--accent-blue)" }}
         >
-          {line.slice(4)}
+          {renderInline(line.slice(4), keyIdx++)}
         </h3>
       );
     } else if (line.startsWith("## ")) {
@@ -131,8 +138,18 @@ function renderMarkdown(text: string): React.ReactNode[] {
           className="text-sm font-semibold mt-3 mb-1"
           style={{ color: "var(--accent-blue)" }}
         >
-          {line.slice(3)}
+          {renderInline(line.slice(3), keyIdx++)}
         </h2>
+      );
+    } else if (line.startsWith("# ")) {
+      nodes.push(
+        <h1
+          key={keyIdx++}
+          className="text-base font-bold mt-4 mb-2"
+          style={{ color: "var(--accent-blue)" }}
+        >
+          {renderInline(line.slice(2), keyIdx++)}
+        </h1>
       );
     } else if (line.startsWith("**") && line.endsWith("**") && line.length > 4) {
       // Standalone bold line — treat as a subheader
