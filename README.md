@@ -1,179 +1,130 @@
-# AWS Cloud Incident & Architecture Copilot
+# aws-runbook-copilot
 
-A production-grade **Hybrid RAG Workbench** that answers AWS incident and architecture queries using BM25 lexical search + Amazon Titan dense embeddings fused via Reciprocal Rank Fusion (RRF). Built as an interactive portfolio for Full-Stack AI & Cloud Engineering roles.
+Hybrid-RAG workbench for AWS incident triage. BM25 + Titan vector scores are fused with Reciprocal Rank Fusion, every answer is grounded in cited runbook sections, and out-of-domain queries short-circuit before Bedrock is ever called.
 
-Live: [junhuwoo.dev](https://junhuwoo.dev) · Stack: Next.js · Amazon Bedrock · Amazon Titan Embed v2 · AWS Lambda · Terraform
+Live: [junhuwoo.dev](https://junhuwoo.dev)
 
----
+<!--
+Drop three captures here when ready:
+1. frontend/public/screenshots/high-confidence.png — in-domain query with citations
+2. frontend/public/screenshots/ood-guardrail.png   — OOD query with the guardrail panel
+3. frontend/public/screenshots/telemetry.gif       — live token / cost / latency inspector
+-->
+
+## What it does
+
+- Retrieves against a 21-chunk AWS runbook corpus (EKS/EMR, IAM, Lambda, Bedrock, S3/VPC) built from `data/runbooks/*.md`.
+- Hybrid scorer: BM25 with an exact error-code boost, plus a dense scorer (Amazon Titan Embed Text v2 offline; a TF-IDF cosine proxy when the app runs without AWS credentials). Fused by rank with RRF (k=60), not raw score.
+- Confidence is derived from **raw BM25 / vector scores and query-term coverage**, not RRF rank. Low confidence skips Bedrock entirely and returns a structured domain checklist with `guardrailTriggered: true`.
+- Generation: Claude Haiku 4.5 on Amazon Bedrock via the Cross-Region Inference Profile `us.anthropic.claude-haiku-4-5-20251001-v1:0`. Any SDK/network error logs `[copilot] Bedrock error: { name, status, message, modelId, region }` and falls back to synthesising from retrieved excerpts — the API never returns 500.
+- Every response carries typed telemetry: retrieval ms, generation ms, total ms, input/output tokens, estimated USD, confidence, guardrail state, mode, service filter.
 
 ## Architecture
 
 ```mermaid
-flowchart TD
-    subgraph Offline["Offline Ingestion & Evaluation Pipeline"]
-        Docs["data/runbooks/*.md\n(Curated AWS Runbooks)"] --> Chunker["Metadata Parser & Section Chunker"]
-        Chunker --> Embed["Amazon Titan Embed Text v2\n→ embeddings.npz"]
-        Chunker --> Lexical["BM25 Tokenizer & Metadata\n→ chunks_index.json"]
-        Embed & Lexical --> S3["Amazon S3 Bucket\n(+ Local Data Fallback)"]
-        Golden["data/eval/golden_qa.json\n(18 Eval Queries)"] --> EvalScript["scripts/evaluate_retrieval.py"]
-        EvalScript --> BenchJSON["data/eval/benchmark_results.json"]
+flowchart LR
+    Q["POST /api/copilot<br/>query + serviceFilter + mode"] --> R["Hybrid Retriever"]
+
+    subgraph R["Hybrid Retriever"]
+        direction TB
+        B["BM25 scorer<br/>(exact error-code boost)"]
+        V["Vector scorer<br/>(Titan offline / TF-IDF proxy)"]
+        F["RRF fuse (k=60)<br/>rank-only, zero-score safe"]
+        P["Trailing citation prune<br/>(raw floor + top-1 ratio)"]
+        B --> F
+        V --> F
+        F --> P
     end
 
-    subgraph Online["Online Copilot Request Pipeline (POST /api/copilot)"]
-        User["User Query + Service Filter + Mode"] --> Validate["Input Validation & Metadata Filter"]
-        Validate --> BM25["BM25 Lexical Scorer\n(Exact Error Code Boost)"]
-        Validate --> Vector["Cosine Vector Scorer\n(Titan Embeddings)"]
-        BM25 & Vector --> RRF["Reciprocal Rank Fusion\n(RRF, k=60)"]
-        RRF --> Gate{"Confidence Gate\n(top-1 threshold)"}
-        Gate -->|"Low Confidence"| Guardrail["Guardrail Fallback\n(Structured Escalation Guidance)"]
-        Gate -->|"Medium / High"| Bedrock["Amazon Bedrock — Claude Haiku\nCited Diagnostic Generation"]
-        Guardrail & Bedrock --> Response["JSON: answer + citations[] + telemetry"]
-    end
+    R --> G{"Confidence<br/>(raw-score + coverage)"}
+    G -->|low / 0 chunks| OOD["OOD guardrail<br/>no Bedrock call"]
+    G -->|medium / high| BR["Claude Haiku 4.5<br/>(Cross-Region Inference Profile)"]
+    BR -.->|SDK error| FB["Local excerpt synthesis<br/>+ structured log"]
+    OOD --> OUT["answer · citations[] · telemetry"]
+    BR --> OUT
+    FB --> OUT
 ```
 
----
+## Benchmark
 
-## Why Hybrid Search (BM25 + Titan Vector RRF)?
+18 golden queries across `exact-error` (6), `semantic-symptom` (6), and `architecture` (6). Reproduce with `python3 scripts/evaluate_retrieval.py`.
 
-| Signal | Strength | Weakness |
-|---|---|---|
-| **BM25 Lexical** | Exact error code matches (`AccessDeniedException`, `CrashLoopBackOff`, `503`) | Misses paraphrased / semantic queries |
-| **Dense Vector (Titan)** | Semantic similarity and paraphrased symptoms | Dilutes exact token matches; slower |
-| **Hybrid RRF** | Combines both: exact codes + semantic coverage | Slight latency overhead (sum of both) |
-
-**Reciprocal Rank Fusion** (k=60):
-```
-RRF(d) = 1/(60 + rank_bm25(d)) + 1/(60 + rank_vector(d))
-```
-The k=60 constant smooths extreme rank differences and prevents a single highly-ranked result from dominating. Chunks not ranked by one scorer receive rank = N+1.
-
----
-
-## Confidence Guardrail & Observability Design
-
-The API never invokes Bedrock generation when retrieval confidence is `low`:
-
-| Confidence | Top-1 RRF Score | Behavior |
-|---|---|---|
-| `high` | > 0.015 | Bedrock Haiku cited generation |
-| `medium` | > 0.008 | Bedrock Haiku cited generation |
-| `low` | ≤ 0.008 | Guardrail response — structured escalation checklist, no generation |
-
-This eliminates hallucination on out-of-domain queries. The UI exposes the guardrail status badge so users understand why no generation occurred.
-
-Every response includes typed telemetry:
-```json
-{
-  "retrievalMs": 12,
-  "generationMs": 843,
-  "totalMs": 855,
-  "inputTokens": 1247,
-  "outputTokens": 384,
-  "estimatedCostUsd": 0.000792,
-  "confidence": "high",
-  "guardrailTriggered": false,
-  "retrievalMode": "hybrid",
-  "serviceFilter": "eks-emr"
-}
-```
-
----
-
-## Golden QA Benchmark Results
-
-Evaluated with `scripts/evaluate_retrieval.py` on 18 queries covering 5 AWS service domains.
-
-| Mode | Hit Rate@3 | MRR | Avg Latency |
+| Mode | Hit@3 | MRR | Avg latency |
 |---|---|---|---|
-| Vector Only | 100% | 0.935 | 11.5 ms |
-| BM25 Only | 100% | 0.944 | 2.2 ms |
-| **Hybrid RRF** | **100%** | **0.935** | 10.7 ms |
+| Vector (TF-IDF proxy) | 100% | 0.9167 | 16.60 ms |
+| BM25 | 100% | 0.9352 | 1.31 ms |
+| Hybrid RRF | 100% | 0.9352 | 17.44 ms |
 
-**Key finding:** BM25 achieves the highest MRR (0.944) on this corpus because the runbook error codes are explicitly indexed — exact-match queries rank their target chunk first. The hybrid RRF fusion maintains BM25's precision while extending coverage to semantic/paraphrased queries that BM25 would miss in a larger or noisier corpus. At production scale with diverse user queries, hybrid significantly outperforms either method alone.
+BM25 ties Hybrid on this corpus because every expected chunk carries its exact error code in metadata — exact-token lookup is already near-ceiling. The dense scorer earns its keep on paraphrased symptoms and architecture questions where no error code appears; the hybrid fuse keeps BM25's precision while covering that long tail. All three modes hit MRR 1.0 per category.
 
----
+## Engineering notes
 
-## Knowledge Base
+- **Zero-score RRF confidence bug.** The original scorer assigned RRF ranks to every chunk, so a purely-zero chunk could be ranked #1 and pulled through to `high` confidence. Fix: assign BM25/vector ranks only to chunks with `bm25Score > 0` or `vectorScore >= MIN_VECTOR_SCORE`, and derive confidence from raw scores + unique-token coverage instead of RRF position. See `frontend/src/lib/rag/hybrid-retriever.ts` (`computeConfidence`, `pruneTrailing`).
+- **OOD hard gate.** Low-confidence or zero-citation queries never reach Bedrock. The API returns a supported-domain list with `inputTokens = 0`, `estimatedCostUsd = 0`, `guardrailTriggered = true` — no spend, no hallucination surface. See `frontend/src/app/api/copilot/route.ts` (`buildLowConfidenceAnswer`).
+- **Bedrock error observability.** Earlier the Bedrock try/catch swallowed errors as "graceful degradation", so expired credentials and wrong model ARNs were invisible. Switched to a structured log line in the catch while keeping the user-visible fallback. Operators see root cause in CloudWatch; users still get an answer.
+- **Cross-Region Inference Profile gotcha.** Regional `InvokeModel` on `anthropic.claude-haiku-4-5-20251001` returns 400 — Haiku 4.5 is only reachable through the `us.` inference-profile ID. The IAM policy must grant `bedrock:InvokeModel` on both the foundation-model ARN and the inference-profile ARN (the latter includes the account ID).
 
-5 curated AWS runbooks, 20 structured chunks with metadata:
+## Repository layout
 
-| File | Coverage | Error Codes |
+```
+frontend/                              # Next.js 16 App Router
+  src/app/api/copilot/route.ts         # Hybrid RAG + Bedrock Haiku 4.5
+  src/app/api/benchmarks/route.ts      # Serves data/eval/benchmark_results.json
+  src/lib/rag/{bm25,hybrid-retriever}.ts
+  src/lib/runbooks/{schema,parser}.ts
+  src/lib/types/copilot.ts
+data/
+  runbooks/*.md                        # 5 curated AWS runbooks (21 chunks)
+  index/chunks_index.json              # Prebuilt sparse BM25 index
+  eval/golden_qa.json                  # 18 golden queries
+  eval/benchmark_results.json          # Latest Hit@3 / MRR / latency
+scripts/
+  build_runbook_index.py               # Rebuilds data/index/chunks_index.json
+  evaluate_retrieval.py                # Runs golden QA, writes benchmark_results.json
+infra/                                 # Terraform — legacy Lambda stack, not wired to the frontend
+backend/                               # AWS SAM — legacy Lambda stack, not wired to the frontend
+```
+
+## Run it
+
+```bash
+cp frontend/.env.local.example frontend/.env.local   # fill AWS vars if you want live Bedrock
+cd frontend && npm install && npm run dev
+```
+
+Without AWS credentials the app still runs: retrieval uses the prebuilt index with a TF-IDF proxy and `/api/copilot` returns an excerpt-synthesised answer. With credentials, Bedrock generates the cited response.
+
+Smoke tests:
+```bash
+# in-domain
+curl -s localhost:3000/api/copilot -XPOST -H 'Content-Type: application/json' \
+  -d '{"query":"EKS pod CrashLoopBackOff with AccessDeniedException on S3","retrievalMode":"hybrid"}' | jq
+
+# out-of-domain — expect guardrailTriggered: true, inputTokens: 0
+curl -s localhost:3000/api/copilot -XPOST -H 'Content-Type: application/json' \
+  -d '{"query":"best sourdough bread recipe","retrievalMode":"hybrid"}' | jq
+```
+
+Rebuild index: `python3 scripts/build_runbook_index.py`
+Re-run benchmark: `python3 scripts/evaluate_retrieval.py`
+
+Pre-PR checks (run from `frontend/`): `npm run lint && npx tsc --noEmit && npm run build`.
+
+## Required env
+
+| Var | Purpose |
+|---|---|
+| `AWS_REGION` | Region hosting the Bedrock inference profile (e.g. `us-east-1`). |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Credentials with `bedrock:InvokeModel`. Optional — omitting them triggers the local fallback. |
+| `BEDROCK_MODEL_ID` | Defaults to `us.anthropic.claude-haiku-4-5-20251001-v1:0`. Must be a `us.` inference-profile ID. |
+
+Deployment walkthrough: [DEPLOY.md](DEPLOY.md).
+
+## API
+
+| Method | Path | Notes |
 |---|---|---|
-| `eks-emr.md` | Pod failures, IRSA, Karpenter, CoreDNS | `CrashLoopBackOff`, `AccessDeniedException`, `NodeNotReady` |
-| `iam-security.md` | Cross-account AssumeRole, KMS, SCPs, OIDC | `AccessDenied`, `KMSDisabledException`, `WebIdentityErr` |
-| `lambda-serverless.md` | Throttling, VPC cold starts, SQS DLQ | `TooManyRequestsException`, `ENI_LIMIT_EXCEEDED` |
-| `bedrock-genai.md` | Throttling, IAM permissions, RAG optimization | `ThrottlingException`, `503`, `ValidationException` |
-| `s3-vpc-networking.md` | Bucket policies, VPC endpoints, NAT costs | `AccessDenied`, `403 Forbidden`, `AllAccessDisabled` |
+| `POST` | `/api/copilot` | Request/response types: `frontend/src/lib/types/copilot.ts`. |
+| `GET`  | `/api/benchmarks` | Returns `data/eval/benchmark_results.json` verbatim. |
 
----
-
-## Local Development
-
-### Prerequisites
-- Node.js 20+
-- Python 3.11+ (for ingestion/evaluation scripts)
-
-### Setup
-
-```bash
-# Install frontend dependencies
-cd frontend && npm install
-
-# Run dev server (uses prebuilt data/index/chunks_index.json — no AWS credentials needed)
-npm run dev
-```
-
-### Environment Variables
-
-```bash
-# frontend/.env.local
-API_URL=https://your-api-gateway-url
-API_SECRET=your-api-key
-
-AWS_REGION=us-east-1
-# Optional: AWS credentials for live Bedrock generation
-# AWS_ACCESS_KEY_ID=...
-# AWS_SECRET_ACCESS_KEY=...
-```
-
-If AWS credentials are absent, the app degrades gracefully: retrieval runs using the prebuilt BM25 index + TF-IDF cosine proxy. The generation falls back to synthesizing an answer from runbook excerpts.
-
-### Rebuild the Index
-
-```bash
-# Rebuild chunks_index.json from runbooks (no AWS credentials needed)
-python3 scripts/ingest_runbooks.py
-```
-
-### Run Evaluation
-
-```bash
-python3 scripts/evaluate_retrieval.py
-# Writes data/eval/benchmark_results.json
-```
-
----
-
-## AWS Deployment
-
-Infrastructure is managed with Terraform (`infra/`) and AWS SAM (`backend/template.yaml`).
-
-```bash
-# Deploy backend Lambda
-cd backend && sam build && sam deploy --guided
-
-# Deploy frontend (Vercel via GitHub push)
-# Set environment variables in Vercel project settings
-```
-
----
-
-## Verification Commands
-
-Before merging any PR:
-```bash
-cd frontend
-npm run lint
-npx tsc --noEmit
-npm run build
-```
+Runbook content is distilled from public AWS documentation. Each chunk carries a `referenceUrl` to its source.

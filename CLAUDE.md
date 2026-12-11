@@ -1,38 +1,38 @@
-# Agent Execution Guidelines (ujunhu-portfolio)
+# Agent Execution Guidelines (aws-runbook-copilot)
 
 ## Tech Stack
 - **Frontend:** Next.js 16 (App Router), TypeScript (strict), Tailwind CSS v4 — all in `frontend/`
-- **AI / RAG:** Amazon Bedrock (Claude Haiku 4.5), Amazon Titan Embed Text v2, Hybrid BM25 + Vector RRF retriever
+- **AI / RAG:** Amazon Bedrock (Claude Haiku 4.5 via Cross-Region Inference Profile `us.anthropic.claude-haiku-4-5-20251001-v1:0`), Amazon Titan Embed Text v2, Hybrid BM25 + Vector RRF retriever
 - **Storage:** Amazon S3 for `.npz` embeddings; prebuilt `data/index/chunks_index.json` for local/CI fallback
-- **Infrastructure:** Vercel (frontend), Terraform (`infra/`), AWS SAM (`backend/`)
+- **Infrastructure:** Vercel (frontend + `/api/copilot` on the Node runtime calling Bedrock directly); `infra/` (Terraform) and `backend/` (AWS SAM) hold a pre-existing Lambda stack that is no longer wired into the frontend — kept intact so its remote state and deployed resources are preserved
 
 ## Directory Conventions
 ```
 frontend/           # Next.js App Router project (run all npm commands from here)
   src/app/          # Pages and API routes
-  src/components/   # React components
+  src/components/   # React components (CopilotPane, TelemetryInspector, EngineerHeader)
   src/lib/
     runbooks/       # schema.ts (types) + parser.ts (markdown parser)
     rag/            # bm25.ts, hybrid-retriever.ts
     types/          # copilot.ts (CopilotResponse, CitationItem, etc.)
 data/
-  runbooks/         # 5 curated AWS runbook .md files (committed)
+  runbooks/         # 5 curated AWS runbook .md files (committed) — 21 chunks total
   index/            # chunks_index.json — prebuilt BM25 index (committed)
-  eval/             # golden_qa.json, benchmark_results.json (committed)
+  eval/             # golden_qa.json (18 queries), benchmark_results.json (committed)
 scripts/
-  ingest.py         # Original resume/doc ingestion
+  build_runbook_index.py # Rebuilds data/index/chunks_index.json from data/runbooks/*.md
   evaluate_retrieval.py  # Runs 18-query golden QA eval, writes benchmark_results.json
-backend/            # AWS SAM Lambda functions
-infra/              # Terraform IaC
+backend/            # Legacy AWS SAM Lambda stack — no longer wired to the frontend; kept so deployed resources stay reachable
+infra/              # Legacy Terraform IaC — do not rename resources (state would drift)
 ```
 
 ## Environment Variables
 ```bash
 # frontend/.env.local
-API_URL=https://your-api-gateway-url   # Legacy backend Lambda proxy
-API_SECRET=your-api-key                 # Legacy HMAC key
 AWS_REGION=us-east-1                    # Bedrock region
-# AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY (optional — app works without them)
+AWS_ACCESS_KEY_ID=<optional>            # Optional — omitting triggers local TF-IDF fallback
+AWS_SECRET_ACCESS_KEY=<optional>        # Optional — omitting triggers local TF-IDF fallback
+BEDROCK_MODEL_ID=us.anthropic.claude-haiku-4-5-20251001-v1:0  # Cross-Region Inference Profile — bare foundation-model ID will 400
 ```
 
 ## Local Dev Fallback Behavior
@@ -50,15 +50,11 @@ npm run build
 ```
 
 ## Strict Guardrails
-- **Never** commit `.env`, `.env.local`, API keys, AWS credentials, `SPEC.md`, or `FEEDBACK.md`
-- **Never** commit `data/*.md` (resume files are private) — only `data/runbooks/`, `data/index/`, `data/eval/`
-- **Never** rename existing environment variables or alter Terraform state/backend configs without explicit instruction
+- **Never** commit `.env`, `.env.local`, API keys, or AWS credentials
+- **Never** rename resources in `infra/` or `backend/` — the stack is deployed and state would drift
 - **Never** run `git push`, `gh pr create`, or destructive git commands (`reset --hard`, `push --force`)
 - **No `any` types** in new TypeScript modules — use explicit types or generics
-- **Keep `/api/chat`** backwards-compatible with the existing Lambda backend proxy
 
 ## Key API Contracts
 - `POST /api/copilot` — See `src/lib/types/copilot.ts` for `CopilotRequest` / `CopilotResponse`
 - `GET /api/benchmarks` — Returns `data/eval/benchmark_results.json`
-- `POST /api/chat` — Legacy proxy to Lambda backend (preserve contract)
-- `GET /api/metrics` — Legacy CloudWatch metrics proxy

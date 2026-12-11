@@ -1,150 +1,66 @@
-# Deploy Guide
+# Deploy
 
-## Prerequisites
+Deployment target: Vercel (frontend + `/api/copilot` running on Vercel's Node runtime, calling Amazon Bedrock directly). No Lambda in the hot path.
 
-- AWS CLI configured (`aws sts get-caller-identity` works)
-- Terraform >= 1.5
-- AWS SAM CLI (`sam --version`)
-- An existing S3 bucket for Terraform remote state (create once manually)
+## 1. Enable the Bedrock model
 
----
+Amazon Bedrock → Model access → request access to Anthropic Claude Haiku 4.5 in your region. The app uses the Cross-Region Inference Profile `us.anthropic.claude-haiku-4-5-20251001-v1:0` — the bare foundation-model ID will 400 on regional `InvokeModel`.
 
-## 1. Provision infrastructure (Terraform)
+## 2. Create an IAM identity for the Copilot
+
+Programmatic access user (or Vercel OIDC role) with this inline policy. Substitute `<account-id>`.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "BedrockInvokeHaiku45",
+      "Effect": "Allow",
+      "Action": ["bedrock:InvokeModel"],
+      "Resource": [
+        "arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0",
+        "arn:aws:bedrock:us-east-1:<account-id>:inference-profile/us.anthropic.claude-haiku-4-5-20251001-v1:0",
+        "arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0",
+        "arn:aws:bedrock:us-west-2:<account-id>:inference-profile/us.anthropic.claude-haiku-4-5-20251001-v1:0"
+      ]
+    }
+  ]
+}
+```
+
+Both ARN shapes are required: the foundation-model ARN (empty account segment) and the inference-profile ARN (account segment present).
+
+## 3. Set Vercel environment variables
+
+Project Settings → Environment Variables → Production. Set the root directory to `frontend/`.
+
+| Var | Value |
+|---|---|
+| `AWS_REGION` | `us-east-1` (or the region you enabled the profile in) |
+| `AWS_ACCESS_KEY_ID` | from step 2 |
+| `AWS_SECRET_ACCESS_KEY` | from step 2 |
+| `BEDROCK_MODEL_ID` | `us.anthropic.claude-haiku-4-5-20251001-v1:0` |
+
+All server-side only. Do **not** prefix with `NEXT_PUBLIC_`.
+
+## 4. Deploy and verify
+
+Pushing to `main` triggers Vercel. Smoke-test production:
 
 ```bash
-cd infra/
+curl -s https://<your-domain>/api/copilot -XPOST -H 'Content-Type: application/json' \
+  -d '{"query":"Bedrock 503 ThrottlingException exponential backoff","retrievalMode":"hybrid"}' | jq
+# expect: telemetry.confidence = "high", non-empty citations[], inputTokens > 0
 
-# Initialize with remote state config (run once)
-terraform init \
-  -backend-config="bucket=<your-tf-state-bucket>" \
-  -backend-config="key=recruiter-assistant/terraform.tfstate" \
-  -backend-config="region=us-east-1"
-
-terraform plan -var="state_bucket=<your-tf-state-bucket>"
-terraform apply -var="state_bucket=<your-tf-state-bucket>"
+curl -s https://<your-domain>/api/copilot -XPOST -H 'Content-Type: application/json' \
+  -d '{"query":"best sourdough bread recipe","retrievalMode":"hybrid"}' | jq
+# expect: telemetry.guardrailTriggered = true, inputTokens = 0, citations[] empty
 ```
 
-Note the outputs — you'll need them for SAM:
-```
-lancedb_bucket_name       = "recruiter-assistant-lancedb-<account-id>"
-lambda_execution_role_arn = "arn:aws:iam::<account-id>:role/recruiter-assistant-lambda-exec"
-```
+## Updating the runbook corpus
 
----
-
-## 2. Generate API key
-
-```bash
-openssl rand -hex 32
-# Save this value — you'll need it for SAM and Vercel
-```
-
----
-
-## 3. Verify Bedrock model availability
-
-```bash
-aws bedrock list-foundation-models --region us-east-1 \
-  --query "modelSummaries[?modelId=='anthropic.claude-3-5-haiku-20241022-v1:0']"
-```
-
-If not available, switch to `us-west-2` in all config before proceeding.
-
----
-
-## 4. Deploy Lambda + API Gateway (SAM)
-
-```bash
-cd backend/
-
-sam build
-
-sam deploy \
-  --stack-name recruiter-assistant \
-  --region us-east-1 \
-  --capabilities CAPABILITY_IAM \
-  --parameter-overrides \
-    S3BucketName=<lancedb_bucket_name> \
-    LambdaExecutionRoleArn=<lambda_execution_role_arn> \
-    ApiKey=<your-api-key>
-```
-
-Note the output:
-```
-ApiGatewayEndpoint = https://<id>.execute-api.us-east-1.amazonaws.com/prod
-```
-
----
-
-## 5. Run ingest
-
-Place your source files in `data/`:
-- `data/resume.md`
-- `data/arkibuna.md`
-
-```bash
-pip install numpy boto3
-python scripts/ingest.py \
-  --resume data/resume.md \
-  --arkibuna data/arkibuna.md \
-  --aws-intern data/aws_cse_intern.md \
-  --bucket <lancedb_bucket_name> \
-  --region us-east-1
-```
-
----
-
-## 6. Configure local environment (for local dev)
-
-```bash
-cp frontend/.env.local.example frontend/.env.local
-# Edit frontend/.env.local — fill in API_URL (ApiGatewayEndpoint) and API_SECRET (your key)
-```
-
-## 7. Configure Vercel (for production)
-
-```bash
-vercel env add API_URL production               # paste ApiGatewayEndpoint (server-side only)
-vercel env add API_SECRET production            # paste your API key (NOT NEXT_PUBLIC_)
-vercel redeploy --prod
-```
-
-Add your Vercel production domain to the CORS allowlist:
-```python
-# backend/shared/cors.py
-_CORS_EXACT = {"http://localhost:3000", "https://your-app.vercel.app"}
-```
-
-Then redeploy SAM.
-
----
-
-## 8. Verify end-to-end
-
-```bash
-# Should return 403
-curl -X POST https://<id>.execute-api.us-east-1.amazonaws.com/prod/api/chat \
-  -H "Content-Type: application/json" \
-  -d '{"message": "test"}'
-
-# Should return 200 + widget field
-curl -X POST https://<id>.execute-api.us-east-1.amazonaws.com/prod/api/chat \
-  -H "Content-Type: application/json" \
-  -H "X-Api-Key: <your-api-key>" \
-  -d '{"message": "What cloud experience do you have?"}'
-
-# Run full eval
-python scripts/eval_rag.py \
-  --api-url https://<id>.execute-api.us-east-1.amazonaws.com/prod \
-  --api-key <your-api-key> \
-  --verbose
-```
-
----
-
-## Re-deploy after resume update
-
-1. Update `data/resume.md` or `data/arkibuna.md`
-2. Re-run `scripts/ingest.py`
-3. Lambda picks up the new index on next cold start (ETag invalidation)
-4. No SAM or Terraform changes needed
+1. Edit `data/runbooks/*.md` (markdown with the YAML metadata block at top).
+2. `python3 scripts/build_runbook_index.py` — regenerates `data/index/chunks_index.json`.
+3. `python3 scripts/evaluate_retrieval.py` — refreshes `data/eval/benchmark_results.json` (served by `GET /api/benchmarks`).
+4. Commit the two regenerated JSON files. Vercel redeploys on push.

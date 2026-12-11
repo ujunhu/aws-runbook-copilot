@@ -9,9 +9,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Junhu Woo — AWS Cloud Incident & Architecture Copilot",
+  title: "AWS Runbook Copilot",
   description:
-    "Production-grade Hybrid RAG workbench: BM25 + Amazon Titan Vector RRF fusion, confidence guardrails, and live retrieval observability.",
+    "Hybrid RAG workbench for AWS incident triage — BM25 + Titan vector RRF fusion, out-of-domain guardrail, and live retrieval telemetry.",
 };
 
 export default function RootLayout({
