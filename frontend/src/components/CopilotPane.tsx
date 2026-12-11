@@ -41,6 +41,24 @@ function renderMarkdown(text: string): React.ReactNode[] {
   let inCodeBlock = false;
   let keyIdx = 0;
 
+  const flushCodeBlock = () => {
+    nodes.push(
+      <pre
+        key={keyIdx++}
+        className="text-xs p-3 rounded-lg overflow-x-auto my-2 font-mono"
+        style={{
+          background: "var(--bg-input)",
+          border: "1px solid var(--border)",
+          color: "var(--accent-green)",
+        }}
+      >
+        {codeBlockLines.join("\n")}
+      </pre>
+    );
+    codeBlockLines = [];
+    inCodeBlock = false;
+  };
+
   const renderInline = (line: string, key: number): React.ReactNode => {
     // Split on **bold** and `code`
     const parts = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
@@ -78,22 +96,7 @@ function renderMarkdown(text: string): React.ReactNode[] {
   for (const line of lines) {
     if (line.startsWith("```")) {
       if (inCodeBlock) {
-        // close code block
-        nodes.push(
-          <pre
-            key={keyIdx++}
-            className="text-xs p-3 rounded-lg overflow-x-auto my-2 font-mono"
-            style={{
-              background: "var(--bg-input)",
-              border: "1px solid var(--border)",
-              color: "var(--accent-green)",
-            }}
-          >
-            {codeBlockLines.join("\n")}
-          </pre>
-        );
-        codeBlockLines = [];
-        inCodeBlock = false;
+        flushCodeBlock();
       } else {
         inCodeBlock = true;
       }
@@ -101,8 +104,14 @@ function renderMarkdown(text: string): React.ReactNode[] {
     }
 
     if (inCodeBlock) {
-      codeBlockLines.push(line);
-      continue;
+      // A new citation line encountered inside an unclosed code block — flush first
+      if (/^\[\d+\]\s/.test(line)) {
+        flushCodeBlock();
+        // fall through to render this line as normal prose
+      } else {
+        codeBlockLines.push(line);
+        continue;
+      }
     }
 
     if (line.startsWith("### ")) {
@@ -141,6 +150,11 @@ function renderMarkdown(text: string): React.ReactNode[] {
         </p>
       );
     }
+  }
+
+  // Flush any unclosed code block at end of input
+  if (inCodeBlock) {
+    flushCodeBlock();
   }
 
   return nodes;
