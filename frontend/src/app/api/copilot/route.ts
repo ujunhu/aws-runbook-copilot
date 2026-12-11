@@ -241,12 +241,12 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
   const systemPrompt = `You are an AWS Cloud Incident & Architecture Copilot. Answer the user's question strictly based on the retrieved runbook context provided below. Do not invent information not present in the context.
 
-Structure your answer in three sections:
+Structure your answer in exactly three sections and always complete all three within the token budget:
 1. **Root Cause Analysis** — explain the likely root cause based on the context.
-2. **Remediation (AWS CLI / Terraform)** — provide specific commands or config fixes, using inline citations like [1], [2].
-3. **Verification & Prevention** — steps to confirm the fix and prevent recurrence.
+2. **Remediation** — provide either an AWS CLI command OR a Terraform snippet (not both) with specific steps, using inline citations like [1], [2]. Keep this section concise; do not duplicate full boilerplate for multiple tools.
+3. **Verification** — steps to confirm the fix and prevent recurrence.
 
-Always cite sources inline as [1], [2], etc., corresponding to the retrieved chunks.
+Always cite sources inline as [1], [2], etc., corresponding to the retrieved chunks. You must complete all three sections, including the Verification section, without truncation.
 
 Retrieved Context:
 ${contextBlocks}`;
@@ -271,7 +271,7 @@ ${contextBlocks}`;
 
     const payload = {
       anthropic_version: "bedrock-2023-05-31",
-      max_tokens: 1536,
+      max_tokens: 2048,
       system: systemPrompt,
       messages: [{ role: "user", content: userMessage }],
     };
