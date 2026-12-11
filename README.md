@@ -2,7 +2,7 @@
 
 Hybrid-RAG workbench for AWS incident triage. BM25 + Titan vector scores are fused with Reciprocal Rank Fusion, every answer is grounded in cited runbook sections, and out-of-domain queries short-circuit before Bedrock is ever called.
 
-Live: [junhuwoo.dev](https://junhuwoo.dev)
+Live: [ujunhu-portfolio.vercel.app](https://ujunhu-portfolio.vercel.app)
 
 <!--
 Drop three captures here when ready:
