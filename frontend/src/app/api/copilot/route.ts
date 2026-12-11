@@ -25,14 +25,35 @@ function computeCost(inputTokens: number, outputTokens: number): number {
 /**
  * Strip markdown heading syntax, collapse excess blank lines, and truncate at a
  * sentence or word boundary — never mid-word.
+ *
+ * When `title` is provided, any leading Markdown heading whose text matches
+ * `title` (case-insensitive) is stripped to avoid duplicate titles in fallback
+ * answers.
+ *
+ * Post-condition: (result.match(/```/g) ?? []).length % 2 === 0
  */
-function sanitizeExcerpt(text: string, maxLength: number): string {
-  const cleaned = text
+function sanitizeExcerpt(text: string, maxLength: number, title?: string): string {
+  let content = text;
+
+  // Strip leading heading that duplicates the chunk title
+  if (title) {
+    const normalizedTitle = title.trim().toLowerCase();
+    content = content.replace(/^#{1,6}\s+(.+?)\r?\n+/, (match, headingText: string) =>
+      headingText.trim().toLowerCase() === normalizedTitle ? "" : match
+    );
+  }
+
+  const cleaned = content
     .replace(/^#{1,6}\s+/gm, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 
-  if (cleaned.length <= maxLength) return cleaned;
+  const balanceFences = (s: string): string => {
+    const count = (s.match(/```/g) ?? []).length;
+    return count % 2 !== 0 ? s + "\n```" : s;
+  };
+
+  if (cleaned.length <= maxLength) return balanceFences(cleaned);
 
   const limited = cleaned.substring(0, maxLength);
 
@@ -49,26 +70,34 @@ function sanitizeExcerpt(text: string, maxLength: number): string {
     }
   }
 
-  if (sentenceEndIdx + 1 >= maxLength * 0.5) {
-    return cleaned.substring(0, sentenceEndIdx + 1).trim();
-  }
+  let truncated: string;
 
-  // Fall back to last whitespace boundary
-  let wsIdx = -1;
-  for (let i = limited.length - 1; i >= 0; i--) {
-    if (/\s/.test(limited[i])) {
-      wsIdx = i;
-      break;
+  if (sentenceEndIdx + 1 >= maxLength * 0.5) {
+    truncated = cleaned.substring(0, sentenceEndIdx + 1).trim();
+  } else {
+    // Fall back to last whitespace boundary
+    let wsIdx = -1;
+    for (let i = limited.length - 1; i >= 0; i--) {
+      if (/\s/.test(limited[i])) {
+        wsIdx = i;
+        break;
+      }
+    }
+
+    if (wsIdx <= 0) {
+      // Single long token with no preceding whitespace — strip partial backticks before "..."
+      const base = limited.trim().replace(/(?<!`)`{1,2}$/, "");
+      truncated = base + "...";
+    } else {
+      const base = limited.substring(0, wsIdx).replace(/[,;:!?]+$/, "").trim().replace(/(?<!`)`{1,2}$/, "");
+      truncated = base + "...";
     }
   }
 
-  if (wsIdx <= 0) {
-    // Single long token with no preceding whitespace
-    return limited.trim() + "...";
-  }
+  // Trim trailing partial fence tokens (1–2 backticks) for the sentence-boundary path
+  truncated = truncated.replace(/(?<!`)`{1,2}$/, "");
 
-  const truncated = limited.substring(0, wsIdx).replace(/[,;:!?]+$/, "").trim();
-  return truncated + "...";
+  return balanceFences(truncated);
 }
 
 function buildCitations(chunks: ScoredChunk[]): CitationItem[] {
@@ -100,7 +129,7 @@ function buildFallbackAnswer(query: string, chunks: ScoredChunk[]): string {
     .slice(0, 3)
     .map(
       (sc, i) =>
-        `[${i + 1}] **${sc.chunk.title}** (${sc.chunk.service})\n${sanitizeExcerpt(sc.chunk.text, 400)}`
+        `[${i + 1}] **${sc.chunk.title}** (${sc.chunk.service})\n${sanitizeExcerpt(sc.chunk.text, 400, sc.chunk.title)}`
     )
     .join("\n\n");
 
@@ -242,7 +271,7 @@ ${contextBlocks}`;
 
     const payload = {
       anthropic_version: "bedrock-2023-05-31",
-      max_tokens: 1024,
+      max_tokens: 1536,
       system: systemPrompt,
       messages: [{ role: "user", content: userMessage }],
     };
