@@ -11,6 +11,12 @@ Drop three captures here when ready:
 3. frontend/public/screenshots/telemetry.gif       — live token / cost / latency inspector
 -->
 
+## System Architecture
+
+- **Next.js Frontend (`frontend/`)**: Web UI and API routes providing the engineer copilot interface, telemetry inspector, and client/server integration.
+- **Amazon Bedrock RAG Pipeline (`backend/`, `frontend/src/lib/rag/`)**: Retrieval-Augmented Generation workflow combining hybrid retrieval and Amazon Bedrock inference via serverless backend handlers (`backend/functions/chat`, `backend/functions/metrics`) and runbook retrieval logic.
+- **S3 Vector Store (`infra/`, `data/`)**: Amazon S3-backed storage for indexed runbook chunks and embeddings/vector retrieval artifacts used to ground Bedrock responses.
+
 ## What it does
 
 - Retrieves against a 21-chunk AWS runbook corpus (EKS/EMR, IAM, Lambda, Bedrock, S3/VPC) built from `data/runbooks/*.md`.
